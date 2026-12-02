@@ -1,26 +1,15 @@
+# Filebeat: tails the ML jobs' JSON Lines logs and ships each line to Logstash.
+# Parsing happens in Logstash, so Filebeat only reads and forwards.
+
 filebeat.inputs:
-- type: filestream
-  id: default-filestream
-  paths:
-    - ingest_data/*.log
+  - type: filestream
+    id: ml-jobs
+    paths:
+      - /usr/share/filebeat/ml_logs/*.jsonl
+    prospector.scanner.check_interval: 2s
 
-filebeat.autodiscover:
-  providers:
-    - type: docker
-      hints.enabled: true
+output.logstash:
+  hosts: ["logstash:5044"]
 
-processors:
-- add_docker_metadata: ~
-
-setup.kibana:
-  host: ${KIBANA_HOSTS}
-  username: ${ELASTIC_USER}
-  password: ${ELASTIC_PASSWORD} 
-
-output.elasticsearch:
-  hosts: ${ELASTIC_HOSTS}
-  username: ${ELASTIC_USER}
-  password: ${ELASTIC_PASSWORD}
-  ssl.enabled: true
-  ssl.certificate_authorities: "certs/ca/ca.crt"
-  
+logging.level: info
+logging.metrics.enabled: false

@@ -1,43 +1,33 @@
-metricbeat.config.modules:
-  path: ${path.config}/modules.d/*.yml
-  reload.enabled: false
+# Metricbeat: stack monitoring for Elasticsearch, Logstash and Kibana,
+# plus CPU/memory/network metrics for every container in the stack.
+# (The default modules.d/system.yml is no longer loaded; only the modules below run.)
 
 metricbeat.modules:
-- module: elasticsearch
-  xpack.enabled: true
-  period: 10s
-  hosts: ["${ELASTIC_HOSTS}"]   # We'll pass env var via docker-compose
-  # Remove all ssl.* keys if you don’t have TLS
+  - module: elasticsearch
+    xpack.enabled: true
+    period: 10s
+    hosts: ["${ELASTIC_HOSTS}"]
 
-- module: logstash
-  xpack.enabled: true
-  period: 10s
-  hosts: ["${LOGSTASH_HOSTS}"]
+  - module: logstash
+    xpack.enabled: true
+    period: 10s
+    hosts: ["${LOGSTASH_HOSTS}"]
 
-- module: kibana
-  metricsets:
-    - stats
-  period: 10s
-  hosts: ["${KIBANA_HOSTS}"]
-  xpack.enabled: true
+  - module: kibana
+    metricsets: ["stats"]
+    xpack.enabled: true
+    period: 10s
+    hosts: ["${KIBANA_HOSTS}"]
 
-- module: docker
-  metricsets:
-    - "container"
-    - "cpu"
-    - "diskio"
-    - "healthcheck"
-    - "info"
-    - "memory"
-    - "network"
-  hosts: ["unix:///var/run/docker.sock"]
-  period: 10s
-  enabled: true
+  - module: docker
+    metricsets: ["container", "cpu", "diskio", "healthcheck", "info", "memory", "network"]
+    hosts: ["unix:///var/run/docker.sock"]
+    period: 10s
 
 processors:
   - add_host_metadata: ~
-  - add_docker_metadata: ~
 
 output.elasticsearch:
-  # Point Metricbeat output to Elasticsearch (no SSL)
   hosts: ["${ELASTIC_HOSTS}"]
+
+logging.metrics.enabled: false

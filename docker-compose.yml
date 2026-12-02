@@ -1,78 +1,146 @@
-version: '3.6'
+name: mlops-lab6
 
 services:
-  # Elasticsearch service configuration
-  Elasticsearch:
-    image: elasticsearch:7.16.2  # Elasticsearch image version
+  # Stores every log event and metric
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:${STACK_VERSION}
     container_name: elasticsearch
-    restart: always  # Ensures the container restarts automatically on failure
-    volumes:
-      - elastic_data:/usr/share/elasticsearch/data/  # Persistent data volume
-      - ./logstash/:/logstash_dir  # Volume for Logstash configurations
     environment:
-      ES_JAVA_OPTS: "-Xmx256m -Xms256m"  # Java options for Elasticsearch
-      discovery.type: single-node  # Configuration for a single-node cluster
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
     ports:
-      - '9200:9200'  # Port for Elasticsearch HTTP interface
-      - '9300:9300'  # Port for Elasticsearch TCP transport
+      - "9200:9200"
     networks:
-      - elk  # Connects to the 'elk' network
+      - elk
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' > /dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+    restart: unless-stopped
 
-  # Logstash service configuration
-  Logstash:
-    image: logstash:7.16.2  # Logstash image version
+  # Receives log lines from Filebeat, parses them, applies alert rules, routes them to indices
+  logstash:
+    image: docker.elastic.co/logstash/logstash:${STACK_VERSION}
     container_name: logstash
-    restart: always  # Ensures the container restarts automatically on failure
+    environment:
+      - LS_JAVA_OPTS=-Xms256m -Xmx256m
+      - XPACK_MONITORING_ENABLED=false
     volumes:
-      - ./logstash/:/logstash_dir  # Mounts the Logstash configuration directory
-    command: logstash -f /logstash_dir/logstash.conf  # Command to start Logstash
+      - ./logstash:/usr/share/logstash/pipeline:ro
     depends_on:
-      - Elasticsearch  # Depends on Elasticsearch service to be started first
-    ports:
-      - '9600:9600'  # Port for Logstash HTTP interface
-    environment:
-      LS_JAVA_OPTS: "-Xmx256m -Xms256m"  # Java options for Logstash
+      elasticsearch:
+        condition: service_healthy
     networks:
-      - elk  # Connects to the 'elk' network
+      - elk
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9600 > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    restart: unless-stopped
 
-  # Kibana service configuration
-  Kibana:
-    image: kibana:7.16.2  # Kibana image version
+  # Dashboards and search UI
+  kibana:
+    image: docker.elastic.co/kibana/kibana:${STACK_VERSION}
     container_name: kibana
-    restart: always  # Ensures the container restarts automatically on failure
-    ports:
-      - '5601:5601'  # Port for Kibana web interface
     environment:
-      - ELASTICSEARCH_URL=http://elasticsearch:9200  # URL for connecting to Elasticsearch
-      - xpack.security.enabled=false  # Disables security features
-      - xpack.encryptedSavedObjects.encryptionKey=TnX1pCE7fwYV3jSBDcg7nd/L821GTk/w/aVde8Q4lnY=  # Key for encrypted saved objects
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+    ports:
+      - "5601:5601"
     depends_on:
-      - Elasticsearch  # Depends on Elasticsearch service to be started first
+      elasticsearch:
+        condition: service_healthy
     networks:
-      - elk  # Connects to the 'elk' network
-  
-  metricbeat:
-    image: docker.elastic.co/beats/metricbeat:7.16.2
-    container_name: metricbeat
-    restart: always
+      - elk
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:5601/api/status > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    restart: unless-stopped
+
+  # Ships the ML jobs' JSON Lines logs (./logs/*.jsonl) to Logstash
+  filebeat:
+    image: docker.elastic.co/beats/filebeat:${STACK_VERSION}
+    container_name: filebeat
     user: root
+    command: ["filebeat", "-e", "--strict.perms=false"]
+    volumes:
+      - ./filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - ./logs:/usr/share/filebeat/ml_logs:ro
+      - filebeat_data:/usr/share/filebeat/data
     depends_on:
-      - Elasticsearch
+      logstash:
+        condition: service_healthy
+    networks:
+      - elk
+    restart: unless-stopped
+
+  # Collects container metrics and stack monitoring data
+  metricbeat:
+    image: docker.elastic.co/beats/metricbeat:${STACK_VERSION}
+    container_name: metricbeat
+    user: root
+    command: ["metricbeat", "-e", "--strict.perms=false"]
+    environment:
+      - ELASTIC_HOSTS=http://elasticsearch:9200
+      - LOGSTASH_HOSTS=http://logstash:9600
+      - KIBANA_HOSTS=http://kibana:5601
     volumes:
       - ./metricbeat.yml:/usr/share/metricbeat/metricbeat.yml:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
-    environment:
-      ELASTIC_HOSTS: "elasticsearch:9200"
-      LOGSTASH_HOSTS: "logstash:9600"
-      KIBANA_HOSTS: "kibana:5601"
-      BEAT_STRICT_PERMS: "false"          # <--- Add this line
-    command: ["metricbeat", "-e"]
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      kibana:
+        condition: service_healthy
     networks:
       - elk
+    restart: unless-stopped
 
+  # ML job 1: trains the model sweep, then exits
+  trainer:
+    build: ./ml
+    container_name: trainer
+    command: ["python", "train_model.py"]
+    environment:
+      - TRAIN_RUNS=6
+      - TRAIN_INTERVAL_SECONDS=15
+    volumes:
+      - ./logs:/app/logs
+      - ./models:/app/models
+    depends_on:
+      filebeat:
+        condition: service_started
+    restart: "no"
+
+  # ML job 2: starts after training succeeds, streams batches and checks for drift
+  drift-monitor:
+    build: ./ml
+    container_name: drift-monitor
+    command: ["python", "drift_detection.py"]
+    environment:
+      - DRIFT_BATCHES=20
+      - DRIFT_INTERVAL_SECONDS=10
+      - DRIFT_START_BATCH=8
+    volumes:
+      - ./logs:/app/logs
+      - ./models:/app/models:ro
+    depends_on:
+      trainer:
+        condition: service_completed_successfully
+    restart: "no"
 
 volumes:
-  elastic_data:  # Defines a volume for Elasticsearch data
+  es_data:
+  filebeat_data:
 
 networks:
-  elk:  # Defines the 'elk' network used by all services
+  elk:
