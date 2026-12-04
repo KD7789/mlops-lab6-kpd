@@ -18,7 +18,7 @@ A Kibana dashboard that's imported automatically shows the results.
 |---|---|---|
 | Log format | Plain-text lines | JSON Lines, one JSON object per line, so every field arrives typed |
 | Shipping | Logstash reads the log files itself. `filebeat.yml` exists, but Filebeat is never started | Filebeat tails `logs/*.jsonl` and sends each line to Logstash on port 5044 |
-| Parsing | `codec => json` on plain text, then grok patterns that mostly don't match, so numbers end up as text | A `json` filter, so numbers stay numbers and Kibana can chart them |
+| Parsing | `codec => json` on plain text, then grok patterns that mostly don't match, and anything grok does extract is stored as text | A `json` filter, so numbers stay numbers and Kibana can chart them |
 | Timestamps | The time Logstash read the line | The time the event happened (`date` filter) |
 | Duplicates | Every Logstash restart re-reads the files and stores everything again | Each document's ID is a hash of its log line, so a re-sent line overwrites itself |
 | Indices | `logstashtraining` and `logstashdriftdetection` | `ml-training`, `ml-drift` and `ml-app-logs`, picked by event type |
@@ -240,7 +240,8 @@ rm -rf logs models
 docker compose up -d --build
 ```
 
-This deletes all the Elasticsearch data, and the dashboard is imported again when the stack starts.
+This deletes all the Elasticsearch data, and the dashboard is imported again when the stack starts. On Linux or
+WSL, the containers create `logs/` and `models/` as root, so you may need `sudo rm -rf logs models`.
 
 ## Troubleshooting
 
