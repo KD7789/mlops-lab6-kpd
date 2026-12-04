@@ -66,6 +66,24 @@ services:
       start_period: 30s
     restart: unless-stopped
 
+  # One-shot: imports the ML Monitoring dashboard (plus its saved search and index patterns), then exits
+  kibana-setup:
+    image: docker.elastic.co/elasticsearch/elasticsearch:${STACK_VERSION}
+    container_name: kibana-setup
+    entrypoint: ["bash", "-c"]
+    command:
+      - >-
+        curl -sS -X POST "http://kibana:5601/api/saved_objects/_import?overwrite=true"
+        -H "kbn-xsrf: true" --form file=@/kibana/ml_monitoring.ndjson && echo
+    volumes:
+      - ./kibana:/kibana:ro
+    depends_on:
+      kibana:
+        condition: service_healthy
+    networks:
+      - elk
+    restart: "no"
+
   # Ships the ML jobs' JSON Lines logs (./logs/*.jsonl) to Logstash
   filebeat:
     image: docker.elastic.co/beats/filebeat:${STACK_VERSION}
