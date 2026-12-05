@@ -66,8 +66,9 @@ name. The first commit in this repo is the original lab, unchanged.
 - The ML code moved into `ml/` with its own `Dockerfile`, and the Python packages are pinned in
   `ml/requirements.txt` (the original had no requirements file).
 - 21 pytest tests in `ml/tests/`: unit tests for the logger, the training job and the drift monitor, and pipeline
-  tests that check what Logstash actually stored in Elasticsearch. I split the drift monitor into small functions so
-  each part can be tested. The tests run in a container, along with Logstash's own config check (step 6).
+  tests that check what actually ended up in Elasticsearch and Kibana. I split the drift monitor into small
+  functions so each part can be tested. The tests run in a container, along with Logstash's own config check
+  (step 6).
 - The jobs now finish in a few minutes. The original training script ran for 20 minutes and the drift script for 10.
 - Metricbeat only collects stack monitoring and Docker container metrics now (the default system module is off),
   and the Elastic version is set once, in `.env`.
@@ -137,7 +138,8 @@ docker compose up -d --build
 ```
 
 The first `docker compose up` downloads the Elastic images (a few GB) and builds the ML image, which installs the
-pinned Python packages, so it takes a few minutes. It starts the services in order and returns once training is done and the drift monitor has started.
+pinned Python packages, so it takes a few minutes. It starts the services in order and returns once training is
+done and the drift monitor has started.
 
 ## Run it
 
@@ -210,9 +212,10 @@ docker compose run --rm logstash-config-check
 ```
 
 The first two commands build the test image and run 21 tests with pytest: 10 unit tests for the logger, the
-training job and the drift monitor, and 11 pipeline tests that check what actually ended up in Elasticsearch (every
-run and batch stored once, numbers stored as numbers, the alert rules, and the imported dashboard). You should see
-`21 passed`. If the stack isn't running, the pipeline tests are skipped and you'll see `10 passed, 11 skipped`.
+training job and the drift monitor, and 11 pipeline tests that check what actually ended up in Elasticsearch and
+Kibana (every run and batch stored once, numbers stored as numbers, the alert rules, and the imported dashboard). You
+should see `21 passed`. If the stack isn't running or the drift monitor hasn't finished yet, the pipeline tests are
+skipped and you'll see `10 passed, 11 skipped`.
 
 The last command is Logstash's own syntax check of `logstash/logstash.conf`. Its output should end with
 `Config Validation Result: OK. Exiting Logstash`.
