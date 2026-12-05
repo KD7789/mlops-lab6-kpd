@@ -65,6 +65,9 @@ name. The first commit in this repo is the original lab, unchanged.
 
 - The ML code moved into `ml/` with its own `Dockerfile`, and the Python packages are pinned in
   `ml/requirements.txt` (the original had no requirements file).
+- 21 pytest tests in `ml/tests/`: unit tests for the logger, the training job and the drift monitor, and pipeline
+  tests that check what Logstash actually stored in Elasticsearch. I split the drift monitor into small functions so
+  each part can be tested. The tests run in a container, along with Logstash's own config check (step 6).
 - The jobs now finish in a few minutes. The original training script ran for 20 minutes and the drift script for 10.
 - Metricbeat only collects stack monitoring and Docker container metrics now (the default system module is off),
   and the Elastic version is set once, in `.env`.
@@ -96,7 +99,7 @@ Logstash and Kibana, then Filebeat, Metricbeat and kibana-setup, then the traine
 after training succeeds.
 
 ```
-ml/                   the two ML jobs, their Dockerfile and pinned packages
+ml/                   the two ML jobs, their tests, Dockerfile and pinned packages
 logstash/             the Logstash pipeline (parsing, alert rules, routing)
 kibana/               the exported dashboard
 docs/                 the dashboard screenshot
@@ -122,8 +125,8 @@ docker-compose.yml    all the services and their startup order
 
 You don't need Python on your machine. Everything runs in containers: the Elastic Stack 7.16.2 (Elasticsearch,
 Logstash, Kibana, Filebeat and Metricbeat, with the version set in `.env`) and the ML jobs on Python 3.12, with
-numpy 2.5.4, scipy 1.18.1, scikit-learn 1.9.1 and joblib 1.6.0 pinned in `ml/requirements.txt`. Ports 9200
-(Elasticsearch) and 5601 (Kibana) need to be free.
+numpy 2.5.4, scipy 1.18.1, scikit-learn 1.9.1, joblib 1.6.0 and pytest 9.2.0 pinned in `ml/requirements.txt`.
+Ports 9200 (Elasticsearch) and 5601 (Kibana) need to be free.
 
 ## Setup
 
@@ -198,7 +201,23 @@ Go to http://localhost:5601/app/dashboards and click **ML Monitorings** (if Kiba
 0.97, drift share rising from around batch 10 while F1 falls, and the alert log listing each alert with
 its reason.
 
-### Step 6 (optional): Check the duplicate protection
+### Step 6: Run the tests
+
+```bash
+docker compose build tests
+docker compose run --rm tests
+docker compose run --rm logstash-config-check
+```
+
+The first two commands build the test image and run 21 tests with pytest: 10 unit tests for the logger, the
+training job and the drift monitor, and 11 pipeline tests that check what actually ended up in Elasticsearch (every
+run and batch stored once, numbers stored as numbers, the alert rules, and the imported dashboard). You should see
+`21 passed`. If the stack isn't running, the pipeline tests are skipped and you'll see `10 passed, 11 skipped`.
+
+The last command is Logstash's own syntax check of `logstash/logstash.conf`. Its output should end with
+`Config Validation Result: OK. Exiting Logstash`.
+
+### Step 7 (optional): Check the duplicate protection
 
 Make Filebeat forget what it has already sent, so it ships every log line again:
 
@@ -217,6 +236,7 @@ so they replaced the old documents instead of adding new ones.
 - `docker compose ps -a`: elasticsearch, logstash and kibana are `Up (healthy)`, filebeat and metricbeat are `Up`,
   and kibana-setup, trainer and drift-monitor show `Exited (0)`, because they run once and stop.
 - 10 alerts, and the document counts from step 4.
+- `21 passed` from the tests, and `Config Validation Result: OK` from the Logstash check.
 - The dashboard looks like the screenshot at the top.
 
 Two things look odd but are normal: index health shows as `yellow`, because each index asks for a replica copy and

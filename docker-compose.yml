@@ -156,6 +156,23 @@ services:
         condition: service_completed_successfully
     restart: "no"
 
+  # Test-only services (profile "tests"): never started by "docker compose up", only by "docker compose run"
+  tests:
+    build: ./ml
+    command: ["python", "-m", "pytest", "-q", "tests"]
+    networks:
+      - elk
+    profiles: ["tests"]
+
+  logstash-config-check:
+    image: docker.elastic.co/logstash/logstash:${STACK_VERSION}
+    command: ["logstash", "--config.test_and_exit", "-f", "/usr/share/logstash/pipeline/logstash.conf"]
+    environment:
+      - LS_JAVA_OPTS=-Xms256m -Xmx256m
+    volumes:
+      - ./logstash:/usr/share/logstash/pipeline:ro
+    profiles: ["tests"]
+
 volumes:
   es_data:
   filebeat_data:

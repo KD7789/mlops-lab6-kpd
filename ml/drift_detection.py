@@ -60,6 +60,29 @@ def sample_batch(rng, X_prod, y_prod):
     return X_prod[rows].copy(), y_prod[rows]
 
 
+def severity_for(batch):
+    """0 before DRIFT_START_BATCH, then ramps up to 1 at the last batch."""
+    if batch < DRIFT_START_BATCH:
+        return 0.0
+    return min(1.0, (batch - DRIFT_START_BATCH + 1) / max(1, BATCHES - DRIFT_START_BATCH + 1))
+
+
+def inject_drift(X_batch, drift_idx, severity):
+    """Simulated calibration drift: the size features read larger (up to MAX_SCALE at severity 1)."""
+    X = X_batch.copy()
+    X[:, drift_idx] *= 1 + severity * (MAX_SCALE - 1)
+    return X
+
+
+def ks_drift(X_ref, X_batch, feature_names):
+    """Two-sample KS test per feature: batch vs reference data. Returns the drifted features and the stats."""
+    results = [ks_2samp(X_ref[:, j], X_batch[:, j]) for j in range(X_ref.shape[1])]
+    p_values = np.array([r.pvalue for r in results])
+    ks_stats = np.array([r.statistic for r in results])
+    drifted = [feature_names[j] for j in np.where(p_values < P_VALUE_THRESHOLD)[0]]
+    return drifted, ks_stats, p_values
+
+
 def batch_metrics(y_true, y_pred):
     tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()
     return {
@@ -91,16 +114,12 @@ def main():
         X_batch, y_batch = sample_batch(rng, X_prod, y_prod)
 
         # Gradual drift: severity ramps from 0 to 1 between DRIFT_START_BATCH and the last batch
-        severity = 0.0
-        if batch >= DRIFT_START_BATCH:
-            severity = min(1.0, (batch - DRIFT_START_BATCH + 1) / max(1, BATCHES - DRIFT_START_BATCH + 1))
-            X_batch[:, drift_idx] *= 1 + severity * (MAX_SCALE - 1)
+        severity = severity_for(batch)
+        if severity > 0:
+            X_batch = inject_drift(X_batch, drift_idx, severity)
 
         # Two-sample KS test per feature: batch vs reference (training) data
-        results = [ks_2samp(X_ref[:, j], X_batch[:, j]) for j in range(X_ref.shape[1])]
-        p_values = np.array([r.pvalue for r in results])
-        ks_stats = np.array([r.statistic for r in results])
-        drifted = [feature_names[j] for j in np.where(p_values < P_VALUE_THRESHOLD)[0]]
+        drifted, ks_stats, p_values = ks_drift(X_ref, X_batch, feature_names)
         share = len(drifted) / len(feature_names)
 
         metrics = batch_metrics(y_batch, model.predict(X_batch))
